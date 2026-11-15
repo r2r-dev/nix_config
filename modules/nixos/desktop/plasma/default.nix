@@ -1,4 +1,4 @@
-# Plasma: KDE Plasma 6 with SDDM (keyboard layout comes from my.keyboard).
+# Plasma: KDE Plasma 6 (SDDM as the greeter unless the host says otherwise).
 {
   config,
   lib,
@@ -13,10 +13,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    services = {
-      displayManager.sddm.enable = true;
-      desktopManager.plasma6.enable = true;
-    };
+    my.desktop.login.greeter = lib.mkDefault "sddm";
+    services.desktopManager.plasma6.enable = true;
 
     # Plasma (and the GTK settings it writes) keep their configuration in
     # these files; keep them on impermanent hosts.

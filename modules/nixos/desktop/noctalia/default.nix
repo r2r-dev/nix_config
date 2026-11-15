@@ -1,6 +1,6 @@
-# Noctalia: Hyprland with the noctalia shell and greeter. The noctalia
-# home-manager module is made available to the primary user
-# (programs.noctalia in their home config).
+# Noctalia: Hyprland with the noctalia shell (and greeter unless the host
+# says otherwise). The noctalia home-manager module is made available to
+# the primary user (programs.noctalia in their home config).
 {
   config,
   pkgs,
@@ -43,14 +43,7 @@ in
       # Enables NetworkManager, Bluetooth, UPower, and a power profile service.
       recommendedServices.enable = true;
     };
-    services.displayManager.noctalia-greeter = {
-      enable = true;
-      passwordlessSyncUsers = [ config.my.user.name ];
-      settings = {
-        appearance.hide_logo = lib.mkDefault true;
-        keyboard.layout = config.my.keyboard.layout;
-      };
-    };
+    my.desktop.login.greeter = lib.mkDefault "noctalia";
 
     # hyprland for screen capture and screenshots
     # gtk for everything else

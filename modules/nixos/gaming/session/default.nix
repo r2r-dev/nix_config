@@ -101,12 +101,10 @@ in
       ];
     };
 
-    services.displayManager = lib.mkIf cfg.autoLogin.enable {
-      autoLogin = {
-        enable = true;
-        user = cfg.autoLogin.user;
-      };
-      defaultSession = lib.mkForce "steam";
+    my.desktop.login.autoLogin = lib.mkIf cfg.autoLogin.enable {
+      enable = true;
+      inherit (cfg.autoLogin) user;
+      session = "steam";
     };
 
     security.polkit.extraConfig = lib.mkIf cfg.autoLogin.enable ''
