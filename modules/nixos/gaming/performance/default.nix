@@ -33,9 +33,9 @@ in
 
   config = lib.mkIf cfg.enable {
     #scheduler for smoother frametimes
-    services.scx = {
+    services.scx-loader = {
       enable = true;
-      scheduler = cfg.scheduler;
+      config.default_sched = cfg.scheduler;
     };
 
     boot.kernelParams =
