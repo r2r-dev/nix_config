@@ -61,6 +61,7 @@
     services = {
       remotePower.enable = true;
       sunshine.enable = true;
+      usbip.attach.enable = true;
       wolf.enable = false;
       zerotier.puqu.enable = true;
     };

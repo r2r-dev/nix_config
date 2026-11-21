@@ -48,7 +48,10 @@
       height = 1600;
     };
 
-    services.remotePower.enable = true;
+    services = {
+      remotePower.enable = true;
+      usbip.share.enable = true;
+    };
   };
 
   programs.kdeconnect.enable = true;
