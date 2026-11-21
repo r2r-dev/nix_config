@@ -60,6 +60,7 @@
 
     services = {
       remotePower.enable = true;
+      sunshine.enable = true;
       wolf.enable = false;
       zerotier.puqu.enable = true;
     };
