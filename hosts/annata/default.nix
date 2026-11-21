@@ -42,6 +42,7 @@
       };
     };
 
+    gaming.steam.extest = true; # Steam on Hyprland
     gaming.wine.enable = true;
     gaming.session = {
       width = 2560;

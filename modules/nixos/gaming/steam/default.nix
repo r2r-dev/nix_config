@@ -12,6 +12,11 @@ in
 {
   options.my.gaming.steam = {
     enable = lib.mkEnableOption "Steam with gamescope";
+    extest = lib.mkEnableOption ''
+      extest in Steam: Steam Input (pointer, keyboard) on a Wayland desktop.
+      Keep it off where Steam runs in the gamescope session: a Steam
+      Controller touchpad then crashes the session
+    '';
   };
 
   config = lib.mkIf cfg.enable {
@@ -58,11 +63,7 @@ in
       steam = {
         enable = true;
         protontricks.enable = true;
-        package = pkgs.steam.override {
-          extraEnv = {
-            LD_PRELOAD = "${pkgs.pkgsi686Linux.extest}/lib/libextest.so:${pkgs.extest}/lib/libextest.so";
-          };
-        };
+        extest.enable = cfg.extest;
         extraPackages =
           with pkgs;
           [
