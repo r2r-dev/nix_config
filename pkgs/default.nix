@@ -6,4 +6,5 @@
 # the host's kernel, so modules use `config.boot.kernelPackages.callPackage`.
 pkgs: {
   libfprint-focaltech = pkgs.callPackage ./libfprint-focaltech { };
+  wifiman-desktop = pkgs.callPackage ./wifiman-desktop { };
 }

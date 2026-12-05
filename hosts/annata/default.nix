@@ -52,6 +52,7 @@
     services = {
       remotePower.enable = true;
       usbip.share.enable = true;
+      wifiman.enable = true;
     };
   };
 
