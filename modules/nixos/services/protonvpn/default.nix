@@ -15,8 +15,8 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = config.networking.networkmanager.enable;
-        message = "my.services.protonvpn: the app makes its connections in NetworkManager, enable my.network.";
+        assertion = config.my.network.enable;
+        message = "my.services.protonvpn: the app makes and changes connections in NetworkManager, enable my.network.";
       }
     ];
 
