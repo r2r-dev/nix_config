@@ -1,5 +1,10 @@
-# Wolf: Games-on-Whales "Wolf" game-streaming server running in Docker,
-# with optional NVIDIA GPU passthrough and driver-volume bootstrapping.
+# Wolf: the Games on Whales streaming server for Moonlight clients. It is one
+# Docker container, and it starts a further container for each app that a
+# client opens. The setup follows upstream's quickstart (v2026.11):
+# https://games-on-whales.github.io/wolf/stable/user/quickstart.html
+#
+# To pair, Moonlight shows a PIN and `journalctl -fu wolf` prints the URL of
+# the page that takes it.
 {
   config,
   lib,
@@ -8,310 +13,175 @@
 }:
 let
   cfg = config.my.services.wolf;
+  nvidia = config.my.hardware.gpu == "nvidia";
+
+  # Wolf bind-mounts NVIDIA_DRIVER_VOLUME_NAME into the app containers, so a
+  # store path works where upstream uses a hand-built Docker volume.
+  nvidiaDriver = pkgs.callPackage ../../../../pkgs/wolf-nvidia-driver {
+    nvidiaPackage = config.hardware.nvidia.package;
+  };
 in
 {
-  # Create the main option to toggle the service state
   options.my.services.wolf = {
-    enable = lib.mkEnableOption "the Games-on-Whales Wolf streaming server";
+    enable = lib.mkEnableOption "the Wolf game streaming server";
 
-    gpuType = lib.mkOption {
-      type = lib.types.enum [
-        "dri"
-        "nvidia"
-        "software"
-      ];
-      default =
-        {
-          nvidia = "nvidia";
-          amd = "dri";
-          intel = "dri";
-        }
-        .${toString config.my.hardware.gpu} or "software";
-      defaultText = lib.literalMD "derived from `my.hardware.gpu`";
+    image = lib.mkOption {
+      type = lib.types.str;
+      default = "ghcr.io/games-on-whales/wolf:stable";
+      example = "ghcr.io/games-on-whales/wolf:v2026.11";
       description = ''
-        GPU backend for the container: `dri` passes /dev/dri (AMD, Intel),
-        `nvidia` adds the NVIDIA device nodes and driver volume, `software`
-        renders on the CPU.
+        Container image. The `stable` tag is the latest monthly release,
+        `vYYYY.MM` is one release and `beta` is the development build.
       '';
+    };
+
+    autoUpdate = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Pull the image before each start, so that a moving tag follows
+        upstream. Wolf starts from the local image when the pull fails.
+      '';
+    };
+
+    dataDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/etc/wolf";
+      description = ''
+        Host directory for Wolf's state: `cfg/config.toml` (apps and paired
+        clients), the certificate, and the home directory of each app.
+      '';
+    };
+
+    renderNode = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/dev/dri/renderD129";
+      description = ''
+        GPU that Wolf renders and encodes on. `null` is Wolf's default,
+        /dev/dri/renderD128. Set it on a host with more than one GPU:
+        `ls -l /sys/class/drm/renderD*/device/driver` shows the driver of
+        each node.
+      '';
+    };
+
+    openFirewall = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Open the Moonlight ports and mDNS discovery.";
     };
   };
 
-  # Everything that should be done when/if the service is enabled
-  config = lib.mkIf cfg.enable (
-    let
-      # The docker-compose.yml file (as a JSON)
-      wolfDevices =
-        if cfg.gpuType == "dri" then
-          [
-            "/dev/dri"
-          ]
-        else if cfg.gpuType == "nvidia" then
-          [
-            "/dev/dri"
-            "/dev/nvidia-uvm"
-            "/dev/nvidia-uvm-tools"
-            "/dev/nvidia-caps/nvidia-cap1"
-            "/dev/nvidia-caps/nvidia-cap2"
-            "/dev/nvidiactl"
-            "/dev/nvidia0"
-            "/dev/nvidia-modeset"
-          ]
-        else
-          [ ];
-
-      wolfEnvironment =
-        if cfg.gpuType == "software" then
-          [
-            "WOLF_RENDER_NODE=software"
-          ]
-        else if cfg.gpuType == "nvidia" then
-          [
-            "NVIDIA_DRIVER_VOLUME_NAME=nvidia-driver-vol"
-          ]
-        else
-          [ ];
-
-      wolfVolumes =
-        if cfg.gpuType == "nvidia" then
-          [
-            "nvidia-driver-vol:/usr/nvidia:rw"
-          ]
-        else
-          [ ];
-
-      nvidiaVolume =
-        if cfg.gpuType == "nvidia" then
-          {
-            volumes = {
-              nvidia-driver-vol = {
-                external = true;
-              };
-            };
-          }
-        else
-          { };
-
-      dockerComposeConfig = {
-        services.wolf = {
-          image = "ghcr.io/games-on-whales/wolf:stable";
-          environment = wolfEnvironment ++ [
-            "XDG_RUNTIME_DIR=/tmp/sockets"
-            "HOST_APPS_STATE_FOLDER=/etc/wolf"
-          ];
-          volumes = wolfVolumes ++ [
-            "/etc/wolf/:/etc/wolf"
-            "/tmp/sockets:/tmp/sockets:rw"
-            "/var/run/docker.sock:/var/run/docker.sock:rw"
-            "/dev/:/dev/:rw"
-            "/run/udev:/run/udev:rw"
-          ];
-          device_cgroup_rules = [ "c 13:* rmw" ];
-          devices = wolfDevices ++ [
-            "/dev/uinput"
-            "/dev/uhid"
-          ];
-          network_mode = "host";
-          restart = "unless-stopped";
-        };
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = nvidia -> config.hardware.nvidia.modesetting.enable;
+        message = "my.services.wolf needs hardware.nvidia.modesetting.enable.";
       }
-      // nvidiaVolume; # Merge conditionally
-    in
-    {
-      my.persist = {
-        directories = [
-          "/etc/wolf"
-          "/docker"
+    ];
+
+    virtualisation.docker = {
+      enable = true;
+      daemon.settings.data-root = "/docker/daemon";
+      # Use btrfs subvolumes/snapshots for images when / is on btrfs.
+      storageDriver = lib.mkIf (
+        config.fileSystems."/".fsType or null == "btrfs"
+      ) "btrfs";
+    };
+
+    my.persist.directories = [
+      cfg.dataDir
+      "/docker"
+    ];
+
+    virtualisation.oci-containers = {
+      backend = "docker"; # Wolf starts the apps through the Docker API.
+      containers.wolf = {
+        inherit (cfg) image;
+        serviceName = "wolf";
+        networks = [ "host" ];
+        volumes = [
+          "${cfg.dataDir}:/etc/wolf"
+          "/run/docker.sock:/var/run/docker.sock"
+          "/dev:/dev"
+          "/run/udev:/run/udev"
+        ]
+        ++ lib.optional nvidia "${nvidiaDriver}:/usr/nvidia:ro";
+        # For NVIDIA, the nodes that NixOS creates. Upstream also lists
+        # /dev/nvidia-caps/*, which only nvidia-modprobe creates and which
+        # Wolf does not hand to the apps either.
+        devices = [
+          "/dev/dri"
+          "/dev/uinput"
+          "/dev/uhid"
+        ]
+        ++ lib.optionals nvidia [
+          "/dev/nvidia0"
+          "/dev/nvidiactl"
+          "/dev/nvidia-modeset"
+          "/dev/nvidia-uvm"
+          "/dev/nvidia-uvm-tools"
         ];
-      };
-      services.udev.packages = [
-        # prevent wolf's virtual controllers from being picked up by host session
-        (pkgs.writeTextFile {
-          name = "wolf-virtual-controller-udev-rules";
-          text = ''SUBSYSTEMS=="input", ATTRS{name}=="Wolf X-Box One (virtual) pad", MODE="0660", ENV{ID_SEAT}="seat9", GROUP="root"'';
-          destination = "/etc/udev/rules.d/60-wolf-virtual-controller-hid.rules";
-        })
-      ];
-      #######################################################
-      # GOW - Wolf Setup
-      #######################################################
-      # Required packages
-      environment.systemPackages = with pkgs; [
-        curl
-        docker
-        docker-compose
-      ];
-
-      # Open selected port in the firewall.
-      # We can reference the port that the user configured.
-      networking.firewall = {
-        allowedTCPPorts = [
-          # Wolf - Game streaming
-          47984 # Wolf - https
-          47989 # Wolf - http
-          48010 # Wolf - rtsp
-        ];
-        allowedUDPPorts = [
-          # Wolf - Game streaming
-          47999 # Wolf - Control
-          48100
-          48101
-          48102
-          48103
-          48104
-          48105
-          48106
-          48107
-          48108
-          48109
-          48110
-          48200
-          48201
-          48202
-          48203
-          48204
-          48205
-          48206
-          48207
-          48208
-          48209
-          48210
-          #(lib.range 48100 48110)
-          #(lib.range 48200 48210)
-          #{ from = 48100; to = 48110; }  # Wolf - Video (up to 10 users, you can open more ports if needed)
-          #{ from = 48200; to = 48210; }  # Wolf - Audio (up to 10 users, you can open more ports if needed)
-        ];
-      };
-
-      # Enable Docker
-      virtualisation.docker = {
-        enable = true;
-        # Use btrfs subvolumes/snapshots for images when / is on btrfs.
-        storageDriver = lib.mkIf (
-          config.fileSystems."/".fsType or null == "btrfs"
-        ) "btrfs";
-        #enableNvidia = true;
-      };
-      #hardware.nvidia-container-toolkit.enable = true;
-
-      # Enable PulseAudio
-      #services.pulseaudio = {
-      #  enable = true;
-      #  support32Bit = true;
-      #};
-
-      # Extra groups (not entirely sure this is needed)
-      # Setup ops group
-      users.groups.ops = {
-        gid = 2000; # Set the gid
-      };
-
-      users.users = lib.mkMerge [
-        {
-          # Setup ops user for ssh'ing into the box
-          ops = {
-            isNormalUser = true;
-            uid = 2000; # Set the uid
-            group = "ops"; # Primary group for the user
-            extraGroups = [
-              "wheel"
-            ];
-            home = "/home/ops"; # Ensure the home directory is set
-          };
-        }
-      ];
-
-      users.extraUsers.ops.extraGroups = [
-        "audio"
-        "ops"
-      ];
-
-      # (Optional) Enable PulseAudio to run as a system-wide service (careful with security implications)
-      # services.pulseaudio = {
-      #   enable = true;
-      #   systemWide = true;
-      # };
-
-      # Let the ops user run docker commands without sudo
-      #users.extraGroups.docker.members = [ "ops" ];
-
-      # Create the necessary directories
-      systemd.tmpfiles.rules = [
-        "d /etc/wolf 0755 root root"
-        "d /tmp/sockets 0755 root root"
-        #"d /ROMs 0755 ops users"
-      ];
-
-      virtualisation.docker.daemon.settings = {
-        data-root = "/docker/daemon";
-      };
-
-      environment.etc."wolf/docker-compose.yml".text =
-        builtins.toJSON dockerComposeConfig;
-
-      # Build out the nvidia-driver-vol if gpu is nvidia
-      systemd.services = {
-        nvidiaDriverVolumeSetup = lib.mkIf (cfg.gpuType == "nvidia") {
-          description = "One-time NVIDIA driver Docker volume builder for GOW";
-          wantedBy = [ "multi-user.target" ];
-
-          serviceConfig = {
-            Type = "oneshot";
-            RemainAfterExit = true;
-            ExecStart = pkgs.writeShellScript "build-nvidia-volume" ''
-              set -euo pipefail
-
-              MARKER=/etc/wolf/.nvidia-driver-vol-ready
-
-              # Not sure if this "NVIDIA_CAPS" is needed
-              NVIDIA_CAPS=/dev/nvidia-caps
-              if [ ! -d "$NVIDIA_CAPS" ]; then
-                echo "Building NVIDIA-CAPS"
-                nvidia-container-cli --load-kmods info
-              fi
-
-              if [ -f "$MARKER" ]; then
-                echo "NVIDIA driver volume already built. Skipping."
-                exit 0
-              fi
-
-              echo "Building NVIDIA driver volume - Started"
-              ${pkgs.curl}/bin/curl https://raw.githubusercontent.com/games-on-whales/gow/master/images/nvidia-driver/Dockerfile \
-                | ${pkgs.docker}/bin/docker build -t gow/nvidia-driver:latest -f - --build-arg NV_VERSION=$(cat /sys/module/nvidia/version) .
-              ${pkgs.docker}/bin/docker create --rm --mount source=nvidia-driver-vol,destination=/usr/nvidia gow/nvidia-driver:latest sh
-
-              echo "Building NVIDIA driver volume - Finished"
-              touch "$MARKER"
-            '';
-          };
-
-          # Ensure it runs after Docker is ready
-          after = [ "docker.service" ];
-          before = [ "wolf.service" ];
-          requires = [ "docker.service" ];
+        environment = {
+          WOLF_RENDER_NODE = lib.mkIf (cfg.renderNode != null) cfg.renderNode;
+          NVIDIA_DRIVER_VOLUME_NAME = lib.mkIf nvidia "${nvidiaDriver}";
         };
-
-        # Ensure the wolf service is started via docker-compose
-        wolf = {
-          description = "Wolf Docker Compose Service";
-          wantedBy = [ "multi-user.target" ];
-          serviceConfig = {
-            ExecStart = "${pkgs.docker-compose}/bin/docker-compose -f /etc/wolf/docker-compose.yml up";
-            ExecStop = "${pkgs.docker-compose}/bin/docker-compose -f /etc/wolf/docker-compose.yml down";
-            Restart = "on-failure";
-            WorkingDirectory = "/etc/wolf";
-          };
-
-          # Make sure we don't start it until docker is up (and nvidia volume setup)
-          after = [
-            "docker.service"
-          ]
-          ++ lib.optional (cfg.gpuType == "nvidia") "nvidiaDriverVolumeSetup.service";
-          requires = [
-            "docker.service"
-          ]
-          ++ lib.optional (cfg.gpuType == "nvidia") "nvidiaDriverVolumeSetup.service";
-        };
+        extraOptions = [
+          "--device-cgroup-rule=c 13:* rmw" # all input devices, also later ones
+          "--stop-timeout=45" # Wolf takes up to 30 s to stop its apps.
+        ];
       };
-    }
-  );
+    };
+
+    systemd.services.wolf = {
+      # A device node or the network can be late at boot.
+      serviceConfig.RestartSec = 5;
+      preStart = lib.mkIf cfg.autoUpdate ''
+        image=${lib.escapeShellArg cfg.image}
+        old=$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)
+        if timeout 15m docker pull --quiet "$image"; then
+          new=$(docker image inspect -f '{{.Id}}' "$image")
+          if [ -n "$old" ] && [ "$old" != "$new" ]; then
+            docker image rm "$old" || true
+          fi
+        fi
+      '';
+    };
+
+    networking.firewall = lib.mkIf cfg.openFirewall {
+      allowedTCPPorts = [
+        47984 # HTTPS
+        47989 # HTTP, with the pairing page
+        48010 # RTSP
+      ];
+      allowedUDPPorts = [
+        5353 # mDNS: Moonlight finds the host by itself
+        47999 # control
+        48100 # video
+        48200 # audio
+      ];
+    };
+
+    # Wolf creates the pads of its clients through uinput and uhid.
+    boot.kernelModules = [
+      "uinput"
+      "uhid"
+    ];
+    services.udev = {
+      # Upstream's file, unchanged. It gives Wolf uinput and uhid, and it
+      # takes the virtual pads off the seat of the host session.
+      packages = [
+        (pkgs.writeTextDir "lib/udev/rules.d/85-wolf.rules" (
+          builtins.readFile ./85-wolf.rules
+        ))
+      ];
+      # Upstream leaves the pads to the input group. The primary user is in
+      # that group for Steam, so the host session would still read them.
+      extraRules = ''
+        SUBSYSTEM=="input", ATTR{name}=="Wolf *virtual*", GROUP="root"
+        SUBSYSTEMS=="input", ATTRS{name}=="Wolf *virtual*", GROUP="root"
+        KERNEL=="hidraw*", ATTRS{uevent}=="*HID_NAME=Wolf *virtual*", GROUP="root"
+      '';
+    };
+  };
 }
