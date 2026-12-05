@@ -7,7 +7,6 @@
     kubectl
     openscad-unstable
     plasticity
-    proton-vpn
     signal-desktop
   ];
 }

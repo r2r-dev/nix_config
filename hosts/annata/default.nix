@@ -17,6 +17,7 @@
 
     locale.regional = true;
     network.enable = true;
+    dns.domains."warp.r2r.sh" = "192.168.168.8";
 
     hardware = {
       gpu = "amd";
@@ -50,6 +51,7 @@
     };
 
     services = {
+      protonvpn.enable = true;
       remotePower.enable = true;
       usbip.share.enable = true;
       wifiman.enable = true;
