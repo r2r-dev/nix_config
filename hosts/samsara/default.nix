@@ -60,9 +60,12 @@
 
     services = {
       remotePower.enable = true;
-      sunshine.enable = true;
+      sunshine = {
+        enable = true;
+        port = 48989; # Wolf has the default ports
+      };
       usbip.attach.enable = true;
-      wolf.enable = false;
+      wolf.enable = true;
       zerotier.puqu.enable = true;
     };
   };
