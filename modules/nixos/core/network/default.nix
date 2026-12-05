@@ -1,5 +1,5 @@
-# Network: NetworkManager networking with an optional
-# dnsmasq resolver, and persisted connections on impermanent hosts.
+# Network: NetworkManager networking, and persisted connections on
+# impermanent hosts. The resolver is in core/dns.
 {
   config,
   lib,
@@ -11,7 +11,6 @@ in
 {
   options.my.network = {
     enable = lib.mkEnableOption "NetworkManager-based networking";
-    dnsmasq = lib.mkEnableOption "the dnsmasq local resolver";
   };
   config = lib.mkIf cfg.enable {
     my.persist = {
@@ -27,10 +26,6 @@ in
     networking = {
       useDHCP = lib.mkDefault true;
       networkmanager.enable = true;
-    };
-    services.dnsmasq = lib.mkIf cfg.dnsmasq {
-      enable = true;
-      resolveLocalQueries = true;
     };
   };
 }
