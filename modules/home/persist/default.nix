@@ -35,7 +35,9 @@ in
 
   config = lib.mkIf system.enable {
     home.persistence.${system.root} = {
-      inherit (cfg) directories files;
+      # Several modules can keep the same folder (e.g. umu's runtime).
+      directories = lib.unique cfg.directories;
+      files = lib.unique cfg.files;
     };
   };
 }
